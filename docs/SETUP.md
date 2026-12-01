@@ -108,12 +108,23 @@ args = ["<bfxr-mcp 경로>/src/index.js"]
 }
 ```
 
+> **OpenCode v2.x 주의**: v2.4.3 기준으로 위의 평면 구조는 인식되지 않음 (`opencode mcp list` → "No MCP servers configured"). 서버들을 `mcp.servers` 아래로 한 단계 넣어야 함:
+>
+> ```json
+> { "$schema": "https://opencode.ai/config.json",
+>   "mcp": { "servers": { "bfxr": { "type": "local", "command": ["node", "<bfxr-mcp 경로>/src/index.js"], "enabled": true } } } }
+> ```
+>
+> 실제로 읽힌 설정은 `opencode debug config`로 확인.
+
 ### 4-5. 확인
 
 - Claude Code: `claude mcp list` → 3개 모두 Connected
 - Codex: `codex mcp list`
 - OpenCode: `opencode mcp list` → 3개 모두 connected
 - Codex / OpenCode / Claude Code는 설정 후 재시작 필요
+- Claude Code의 `claude mcp list`는 **프로젝트 루트에서** 실행할 것. 하위 폴더(예: `.tools/`)에서 실행하면 `.claude/settings.local.json`의 승인 설정이 적용되지 않아 `Pending approval`로 보일 수 있음
+- Codex 목록의 `Auth: Unsupported`는 stdio 서버라 인증이 없다는 뜻으로, 오류가 아님
 
 ## 5. 주의
 
