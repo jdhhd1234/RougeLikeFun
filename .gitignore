@@ -1,0 +1,8 @@
+/.godot/
+/.tools/
+/build/web/*
+!/build/web/.gdignore
+
+# 키스토어/로컬 설정
+*.keystore
+*.env

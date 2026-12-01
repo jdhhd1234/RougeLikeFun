@@ -1,0 +1,121 @@
+# RougeLike 세팅 가이드
+
+## 1. 프로그램 준비
+
+| 항목 | 버전 | 용도 |
+|---|---|---|
+| Godot Engine | 4.7.2 (standard, win64) | 게임 엔진. 저장소에 exe 미포함 |
+| Aseprite | 1.3.x | 스프라이트 편집 (`assets/sprites/*.aseprite`) |
+| Node.js | 18 이상 | bosca-ceoil-mcp, bfxr-mcp |
+| Python | 3.13 이상 | aseprite-mcp |
+| uv | 최신 | aseprite-mcp 실행 |
+| Bosca Ceoil Blue | 3.1.2 | 음악 제작 (선택) |
+
+Godot: https://godotengine.org/download 에서 4.7.2 `Godot_v4.7.2-stable_win64.exe` 다운로드 후 아무 폴더에 둠 (예: `C:\Tools\Godot\`).
+
+## 2. 프로젝트 열기
+
+1. Godot 실행 → Project Manager → Import
+2. 이 저장소 폴더의 `project.godot` 선택
+3. Run (F5) → `main.tscn` 실행
+
+웹 빌드: Project → Export → `Web` 프리셋 → `build/web/index.html` 출력.
+
+## 3. 저장소 구조
+
+```
+assets/sprites/   캐릭터, 적, 맵, 스킬 (.aseprite 원본 + .png/.gif/_sheet.png)
+GAME_DESIGN.md    게임 기획
+main.gd / main.tscn   진입 씬
+project.godot     Godot 프로젝트 설정
+export_presets.cfg   Web 익스포트 설정
+docs/SETUP.md     이 문서
+```
+
+Godot 캐시(`.godot/`), 엔진 바이너리(`.tools/`), 빌드 산출물(`build/web/*`)은 git 제외.
+
+## 4. MCP 서버 세팅
+
+사용 MCP: `aseprite`, `bosca-ceoil`, `bfxr`. 아래 경로는 예시이므로 본인 환경 경로로 바꿔서 사용.
+
+### 4-1. 사전 설치
+
+```bash
+# aseprite-mcp
+git clone https://github.com/diivi/aseprite-mcp.git
+cd aseprite-mcp
+echo "ASEPRITE_PATH=C:/Program Files (x86)/Steam/steamapps/common/Aseprite/Aseprite.exe" > .env
+uv sync
+
+# bosca-ceoil-mcp
+git clone https://github.com/boraswim/bosca-ceoil-mcp.git
+cd bosca-ceoil-mcp && npm install && npm run build
+
+# bfxr-mcp
+git clone https://github.com/zaynabed/bfxr-mcp.git
+cd bfxr-mcp && npm install
+```
+
+`.env`의 `ASEPRITE_PATH`는 Aseprite 실행 파일 경로. 장시간 작업은 `ASEPRITE_TIMEOUT_SECONDS`로 제한 시간 조정 (기본 60초).
+
+### 4-2. Claude Code
+
+```bash
+claude mcp add --scope user aseprite -- uv --directory "<aseprite-mcp 경로>" run -m aseprite_mcp
+claude mcp add --scope user bosca-ceoil -- node "<bosca-ceoil-mcp 경로>/dist/index.js" --app-path "<boscaceoil-blue.exe 경로>"
+claude mcp add --scope user bfxr -- node "<bfxr-mcp 경로>/src/index.js"
+claude mcp list
+```
+
+### 4-3. Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.aseprite]
+command = "uv"
+args = ["--directory", "<aseprite-mcp 경로>", "run", "-m", "aseprite_mcp"]
+
+[mcp_servers.bosca-ceoil]
+command = "node"
+args = ["<bosca-ceoil-mcp 경로>/dist/index.js", "--app-path", "<boscaceoil-blue.exe 경로>"]
+
+[mcp_servers.bfxr]
+command = "node"
+args = ["<bfxr-mcp 경로>/src/index.js"]
+```
+
+### 4-4. OpenCode (`~/.config/opencode/opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "aseprite": {
+      "type": "local",
+      "command": ["uv", "--directory", "<aseprite-mcp 경로>", "run", "-m", "aseprite_mcp"],
+      "enabled": true
+    },
+    "bosca-ceoil": {
+      "type": "local",
+      "command": ["node", "<bosca-ceoil-mcp 경로>/dist/index.js", "--app-path", "<boscaceoil-blue.exe 경로>"],
+      "enabled": true
+    },
+    "bfxr": {
+      "type": "local",
+      "command": ["node", "<bfxr-mcp 경로>/src/index.js"],
+      "enabled": true
+    }
+  }
+}
+```
+
+### 4-5. 확인
+
+- Claude Code: `claude mcp list` → 3개 모두 Connected
+- Codex: `codex mcp list`
+- OpenCode: `opencode mcp list` → 3개 모두 connected
+- Codex / OpenCode / Claude Code는 설정 후 재시작 필요
+
+## 5. 주의
+
+- 설정 파일(`~/.claude.json`, `~/.codex/config.toml`, `~/.config/opencode/opencode.json`)에 API 키나 토큰을 넣지 말 것. 필요하면 환경변수로 전달.
+- `.env`, `.tools/`는 커밋 금지 (`.gitignore`에 포함).
