@@ -9,6 +9,7 @@ const Arsenal = preload("res://game/arsenal.gd")
 const Painter = preload("res://game/battle_painter.gd")
 const BOSS_TIME := 600.0
 const VIEW := Vector2(1152, 720)
+const ACTIVE_ENEMY_RADIUS := 1080.0
 
 var hero: int
 var stage: int
@@ -21,7 +22,7 @@ var ended := false
 var boss_spawned := false
 var boss: Dictionary = {}
 var elapsed := 0.0
-var player := Battlefield.BOUNDS.get_center()
+var player := Battlefield.START
 var facing := Vector2.DOWN
 var view_origin := Vector2.ZERO
 var moving := false
@@ -102,6 +103,17 @@ func update_player(delta: float) -> void:
 	if elapsed < haste_until:
 		speed *= 1.28
 	player = field.slide(player, direction * speed * delta, 13.0)
+	if field.chunk_at(player) != field.center_chunk:
+		field.update_stream(player)
+		for i in range(loot.size() - 1, -1, -1):
+			if not field.loaded(loot[i].pos):
+				loot.remove_at(i)
+		for i in range(corpses.size() - 1, -1, -1):
+			if not field.loaded(corpses[i]):
+				corpses.remove_at(i)
+		if not shrine.is_empty() and not field.loaded(shrine.pos):
+			shrine = {}
+			shrine_progress = 0.0
 	view_origin = view_origin.lerp(camera_origin(), minf(1.0, delta * 8.0))
 	trail_clock -= delta
 	if trail_clock <= 0.0:
@@ -114,7 +126,7 @@ func update_player(delta: float) -> void:
 
 
 func camera_origin() -> Vector2:
-	return (player - VIEW * 0.5).clamp(Vector2.ZERO, Battlefield.BOUNDS.size - VIEW)
+	return player - VIEW * 0.5
 
 
 func view_rect() -> Rect2:
@@ -131,7 +143,9 @@ func trail_position(ratio: float) -> Vector2:
 
 
 func holy_range() -> float:
-	return 1.25 if hero == 0 else 1.0
+	if hero == 0:
+		return 1.25
+	return 1.0
 
 
 func heal(amount: float) -> void:
@@ -181,7 +195,9 @@ func aim(distance: float) -> Vector2:
 	var target := nearest(player, distance)
 	if target.is_empty():
 		target = nearest_brazier(distance)
-	return player.direction_to(target.pos) if not target.is_empty() else facing
+	if target.is_empty():
+		return facing
+	return player.direction_to(target.pos)
 
 
 func nearest_brazier(distance: float) -> Dictionary:
@@ -226,14 +242,18 @@ func clusters(count: int, dense: bool = false) -> Array[Vector2]:
 		if candidates.is_empty():
 			var offset := Vector2.from_angle(randf() * TAU) * randf_range(0.0, 52.0)
 			var point := result[0] + offset
-			result.append(point if not field.blocked(point) else result[0])
+			if field.blocked(point):
+				point = result[0]
+			result.append(point)
 		else:
 			result.append(candidates.pop_back())
 	return result
 
 
 func status(enemy: Dictionary, key: String, length: float) -> void:
-	enemy.effects[key] = maxf(enemy.effects.get(key, 0.0), elapsed + length * (1.35 if hero == 1 else 1.0))
+	if hero == 1:
+		length *= 1.35
+	enemy.effects[key] = maxf(enemy.effects.get(key, 0.0), elapsed + length)
 
 
 func affected(enemy: Dictionary, key: String) -> bool:
@@ -249,22 +269,38 @@ func slow(enemy: Dictionary, rate: float, length: float) -> void:
 
 
 func dot(enemy: Dictionary, kind: String, dps: float, duration: float) -> void:
-	var until := elapsed + duration * (1.35 if hero == 1 else 1.0)
+	if hero == 1:
+		duration *= 1.35
+	var until := elapsed + duration
 	var old: Dictionary = enemy.dots.get(kind, {})
 	enemy.dots[kind] = {"dps": maxf(old.get("dps", 0.0), dps), "until": maxf(old.get("until", 0.0), until)}
 
 
 func push(enemy: Dictionary, offset: Vector2) -> void:
-	var resistance := 0.44 if enemy.kind == 2 else (0.22 if enemy.kind >= 7 else 1.0)
+	var resistance := 1.0
+	if enemy.kind == 2:
+		resistance = 0.44
+	elif enemy.kind >= 7:
+		resistance = 0.22
 	enemy.impulse += offset * 9.0 * resistance
 
 
 func hit(enemy: Dictionary, amount: float, type: String, impulse: Vector2 = Vector2.ZERO) -> bool:
 	if enemy.hp <= 0.0:
 		return false
-	var critical := hero == 2 and type not in ["dot", "hazard"] and randf() < 0.20 + (0.15 * Input.get_vector("move_left", "move_right", "move_up", "move_down").length() if moving else 0.0)
+	var critical := false
+	if hero == 2 and type not in ["dot", "hazard"]:
+		var roll := randf()
+		var critical_chance := 0.20
+		if moving:
+			var direction := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+			critical_chance += 0.15 * direction.length()
+		critical = roll < critical_chance
 	if type != "hazard":
-		amount *= (1.0 + perks[2] * 0.05) * (1.5 if elapsed < buff_until else 1.0)
+		var damage_multiplier := 1.0 + perks[2] * 0.05
+		if elapsed < buff_until:
+			damage_multiplier *= 1.5
+		amount *= damage_multiplier
 	if enemy.kind == 2 and type == "physical":
 		amount *= 0.65
 	if affected(enemy, "exposed"):
@@ -330,10 +366,15 @@ func update_features(delta: float) -> void:
 					enemy.spike_cycle = cycle
 					hit(enemy, 83.0, "hazard")
 	if shrine.is_empty() and elapsed >= shrine_clock:
-		var shrines := field.features.filter(func(feature: Dictionary) -> bool: return feature.kind == "shrine")
-		shrine = shrines.pick_random()
-		shrine_progress = 0.0
-		announce("성유물의 성소 활성화", 3.0)
+		var distance := INF
+		for feature: Dictionary in field.features:
+			var gap := player.distance_squared_to(Vector2(feature.pos))
+			if feature.kind == "shrine" and gap < distance:
+				shrine = feature
+				distance = gap
+		if not shrine.is_empty():
+			shrine_progress = 0.0
+			announce("성유물의 성소 활성화", 3.0)
 	if not shrine.is_empty():
 		if player.distance_to(shrine.pos) <= 89.0:
 			shrine_progress += delta
@@ -350,54 +391,80 @@ func update_features(delta: float) -> void:
 
 
 func update_waves(delta: float) -> void:
+	for i in range(enemies.size() - 1, -1, -1):
+		var enemy := enemies[i]
+		var pos: Vector2 = enemy.pos
+		if not field.loaded(pos) or pos.distance_squared_to(player) > ACTIVE_ENEMY_RADIUS * ACTIVE_ENEMY_RADIUS:
+			if enemy.kind < 8:
+				enemy.hp = 0.0
+				enemies.remove_at(i)
+			else:
+				var nearby := spawn_pos()
+				if nearby != Vector2.INF:
+					move_boss(enemy, nearby)
 	if elapsed >= BOSS_TIME and not boss_spawned:
-		boss_spawned = true
 		boss = spawn(8 + stage, spawn_pos(370.0))
-		announce(Catalog.STAGES[stage][4] + " 등장", 5.0)
+		if not boss.is_empty():
+			boss_spawned = true
+			announce(Catalog.STAGES[stage][4] + " 등장", 5.0)
 	var wave := mini(10, floori(elapsed / 60.0))
 	if wave > current_wave:
 		current_wave = wave
 		if not boss_spawned:
 			announce("제%d 웨이브 · %s" % [wave + 1, ["역병의 기습", "망자의 행군", "붉은 부패"][wave % 3]], 4.0)
-			for i in range(3 + wave):
+			for i in spawn_budget(3 + wave):
 				spawn(stage * 4 + (1 + wave % 3), spawn_pos())
 	wave_clock -= delta
-	if wave_clock > 0.0 or enemies.size() >= 150:
+	if wave_clock > 0.0:
 		return
-	wave_clock = maxf(0.38, (1.42 if stage == 0 else 1.18) - wave * 0.09)
-	for i in range(1 + mini(3, floori(wave * 0.5)) + int(elapsed < 28.0 and randf() < 0.52)):
-		var roll := randf()
-		var kind := 0
-		if elapsed > 40.0 and roll < 0.37:
-			kind = 1
-		if elapsed > 115.0 and roll < 0.22:
-			kind = 2
-		if elapsed > 175.0 and roll < 0.10:
-			kind = 3
+	var base := 1 + mini(3, floori(wave * 0.5)) + int(elapsed < 28.0 and randf() < 0.52)
+	var count := spawn_budget(base)
+	if count == 0:
+		return
+	var interval := 1.18
+	if stage == 0:
+		interval = 1.42
+	wave_clock = maxf(0.38, interval - wave * 0.09)
+	for i in count:
+		var kind := int(ClassDB.class_call_static(Battlefield.WORLD, &"spawn_kind", ceili(elapsed), randi_range(0, 999)))
 		spawn(stage * 4 + kind, spawn_pos())
+
+
+func spawn_budget(base: int) -> int:
+	return int(ClassDB.class_call_static(Battlefield.WORLD, &"spawn_count", level, base, enemies.size()))
 
 
 func spawn_pos(distance: float = 0.0) -> Vector2:
 	var visible := view_rect()
 	for i in 35:
 		var angle := randf() * TAU
-		var radius := distance if distance > 0.0 else randf_range(385.0, 675.0)
-		var point := (player + Vector2.from_angle(angle) * radius).clamp(Vector2.ONE * 83.0, Battlefield.BOUNDS.size - Vector2.ONE * 83.0)
-		if point.distance_to(player) > 235.0 and not field.blocked(point, 29.0) and (i >= 12 or distance > 0.0 or not visible.has_point(point)):
+		var radius := distance
+		if distance <= 0.0:
+			radius = randf_range(385.0, 675.0)
+		var point := player + Vector2.from_angle(angle) * radius
+		if not field.blocked(point, 29.0) and (i >= 12 or distance > 0.0 or not visible.has_point(point)):
 			return point
-	for y in range(2, Battlefield.SIZE.y - 2):
-		for x in range(2, Battlefield.SIZE.x - 2):
-			var pos := field.grid.get_point_position(Vector2i(x, y))
-			if player.distance_to(pos) > 285.0 and not field.blocked(pos, 29.0):
+	var origin := field.cell_at(player)
+	for y in range(-14, 15):
+		for x in range(-14, 15):
+			var pos := field.cell_center(origin + Vector2i(x, y))
+			var gap := player.distance_squared_to(pos)
+			if gap > 285.0 * 285.0 and gap < 710.0 * 710.0 and not field.blocked(pos, 29.0):
 				return pos
-	return player
+	return Vector2.INF
 
 
 func spawn(kind: int, pos: Vector2) -> Dictionary:
-	if field.blocked(pos, Catalog.ENEMIES[kind][5]):
+	if kind < 8 and spawn_budget(1) == 0:
+		return {}
+	if pos == Vector2.INF or field.blocked(pos, Catalog.ENEMIES[kind][5]):
 		pos = spawn_pos(310.0)
+	if pos == Vector2.INF:
+		return {}
 	var data: Array = Catalog.ENEMIES[kind]
-	var health: float = data[0] * (1.0 + minf(10.0, elapsed / 60.0) * 0.077 if kind < 8 else 1.0)
+	var health: float = data[0]
+	if kind < 8:
+		health *= 1.0 + minf(10.0, elapsed / 60.0) * 0.077
 	next_id += 1
 	var enemy := {
 		"id": next_id, "kind": kind, "pos": pos, "hp": health, "max_hp": health, "speed": data[1],
@@ -409,6 +476,16 @@ func spawn(kind: int, pos: Vector2) -> Dictionary:
 	}
 	enemies.append(enemy)
 	return enemy
+
+
+func move_boss(enemy: Dictionary, pos: Vector2) -> void:
+	enemy.pos = pos
+	enemy.waypoint = pos
+	enemy.impulse = Vector2.ZERO
+	enemy.charge_end = 0.0
+	for i in range(warnings.size() - 1, -1, -1):
+		if warnings[i].source.id == enemy.id:
+			warnings.remove_at(i)
 
 
 func update_enemies(delta: float) -> void:
@@ -463,8 +540,12 @@ func update_enemies(delta: float) -> void:
 		e.impulse = e.impulse.move_toward(Vector2.ZERO, 1480.0 * delta)
 		if e.pos.distance_to(player) <= e.radius + 13.0:
 			if e.charge_end <= elapsed or not e.dash_hit:
-				var damage: float = e.damage * (0.75 if affected(e, "weak") else 1.0)
-				if hurt(damage * (1.45 if e.charge_end > elapsed else 1.0)):
+				var damage: float = e.damage
+				if affected(e, "weak"):
+					damage *= 0.75
+				if e.charge_end > elapsed:
+					damage *= 1.45
+				if hurt(damage):
 					e.dash_hit = true
 		if elapsed >= e.attack and not affected(e, "stun") and not affected(e, "fear"):
 			enemy_attack(e, distance, direct)
@@ -478,7 +559,10 @@ func enemy_attack(e: Dictionary, distance: float, direct: Vector2) -> void:
 				e.attack = elapsed + randf_range(2.5, 3.6)
 		5, 7:
 			if distance > 80.0 and distance < 420.0:
-				e.attack = elapsed + (5.1 if e.kind == 7 else 6.6)
+				var cooldown := 6.6
+				if e.kind == 7:
+					cooldown = 5.1
+				e.attack = elapsed + cooldown
 				warn("charge", e.pos, 36.0, 0.78, e, direct)
 				status(e, "casting", 0.78)
 		6:
@@ -490,8 +574,8 @@ func enemy_attack(e: Dictionary, distance: float, direct: Vector2) -> void:
 			if enemies.size() < 145:
 				for i in range(corpses.size() - 1, -1, -1):
 					if corpses[i].distance_to(e.pos) < 180.0:
-						spawn(4, corpses[i])
-						corpses.remove_at(i)
+						if not spawn(4, corpses[i]).is_empty():
+							corpses.remove_at(i)
 						break
 		8:
 			if distance > 560.0:
@@ -515,14 +599,17 @@ func enemy_attack(e: Dictionary, distance: float, direct: Vector2) -> void:
 			match e.pattern % 3:
 				0:
 					for i in 6:
-						var point := player if i == 0 else player + Vector2.from_angle(TAU * i / 5.0) * (110.0 + (i % 2) * 49.0)
+						var point := player
+						if i > 0:
+							point += Vector2.from_angle(TAU * i / 5.0) * (110.0 + (i % 2) * 49.0)
 						if not field.blocked(point):
 							warn("rune", point, 64.0, 0.9 + i * 0.10, e)
 				1:
 					warn("summon", e.pos, 126.0, 0.95, e)
 				2:
-					e.pos = Battlefield.BOUNDS.get_center()
-					e.waypoint = e.pos
+					var nearby := spawn_pos(310.0)
+					if nearby != Vector2.INF:
+						move_boss(e, nearby)
 					status(e, "casting", 2.2)
 					warn("gospel", e.pos, 560.0, 2.15, e)
 					announce("타락한 복음 · 기둥 또는 벽 뒤로 피하세요", 2.2)
@@ -536,7 +623,7 @@ func warn(kind: String, pos: Vector2, radius: float, delay: float, source: Dicti
 func resolve_warnings() -> void:
 	for i in range(warnings.size() - 1, -1, -1):
 		var item := warnings[i]
-		if item.source.hp <= 0.0:
+		if item.source.hp <= 0.0 or not field.loaded(item.pos) or not field.loaded(item.source.pos):
 			warnings.remove_at(i)
 			continue
 		if item.time > elapsed:
@@ -551,16 +638,23 @@ func resolve_warnings() -> void:
 			"slam", "rune", "gospel":
 				arsenal.flash("ring", item.pos, item.radius, Arsenal.BLOOD, 0.43)
 				if reachable:
-					hurt(42.0 if item.kind == "gospel" else 31.0)
+					var damage := 31.0
+					if item.kind == "gospel":
+						damage = 42.0
+					hurt(damage)
 				if item.kind == "rune":
 					arsenal.add_zone("rot", item.pos, item.radius * 0.75, 3.0)
 			"hook":
 				arsenal.add_bolt(item.source.pos, item.dir * 640.0, 540.0, 26.0, 1, "hook", false, 12.0)
 			"summon":
 				arsenal.flash("ring", item.pos, item.radius, Arsenal.BLOOD, 0.43)
-				var count := 7 if stage == 0 else 4
+				var count := 4
+				var kind := 5
+				if stage == 0:
+					count = 7
+					kind = 0
 				for n in count:
-					spawn(0 if stage == 0 else 5, item.pos + Vector2.from_angle(TAU * n / count) * 89.0)
+					spawn(kind, item.pos + Vector2.from_angle(TAU * n / count) * 89.0)
 
 
 func process_deaths() -> void:
@@ -573,7 +667,9 @@ func process_deaths() -> void:
 		drop(pos, "xp", data[3])
 		if e.kind < 8:
 			var coin_pos := pos + Vector2(9, 4)
-			drop(pos if field.blocked(coin_pos) else coin_pos, "gold", data[4])
+			if field.blocked(coin_pos):
+				coin_pos = pos
+			drop(coin_pos, "gold", data[4])
 			corpses.append(pos)
 			if corpses.size() > 45:
 				corpses.pop_front()
@@ -611,7 +707,10 @@ func drop(pos: Vector2, kind: String, value: int) -> void:
 
 
 func update_loot(delta: float) -> void:
-	var range_px := 71.0 * (1.4 if hero == 1 else 1.0) * (1.0 + perks[3] * 0.10)
+	var range_px := 71.0
+	if hero == 1:
+		range_px *= 1.4
+	range_px *= 1.0 + perks[3] * 0.10
 	for i in range(loot.size() - 1, -1, -1):
 		var item := loot[i]
 		var distance: float = player.distance_to(item.pos)

@@ -55,7 +55,8 @@ func cast(id: int, level: int) -> bool:
 	match id:
 		0:
 			var reach: float = 110.0 * (1.0 + 0.15 * rank) * game.holy_range()
-			forward = game.aim(reach) if not game.moving else forward
+			if not game.moving:
+				forward = game.aim(reach)
 			flash("arc", p, reach, GOLD, 0.28, forward)
 			game.hit_area(p, reach, 35.0 * (1.0 + 0.2 * rank), "physical", forward, 0.5, 45.0)
 			if awake:
@@ -74,11 +75,20 @@ func cast(id: int, level: int) -> bool:
 			if targets.is_empty():
 				return false
 			for target in targets:
-				var travel := p.distance_to(target) / (760.0 if game.hero == 2 else 585.0)
-				flash("flask", p, 12.0, BLUE if awake else FIRE, travel, target - p)
+				var speed := 585.0
+				if game.hero == 2:
+					speed = 760.0
+				var tint := FIRE
+				if awake:
+					tint = BLUE
+				var travel := p.distance_to(target) / speed
+				flash("flask", p, 12.0, tint, travel, target - p)
 				schedule("fire", travel, target, rank)
 		3:
-			orbit_until = INF if awake else game.elapsed + 3.1 + rank * 0.42
+			if awake:
+				orbit_until = INF
+			else:
+				orbit_until = game.elapsed + 3.1 + rank * 0.42
 		4:
 			var targets: Array[Vector2] = game.clusters(3 + rank)
 			if targets.is_empty():
@@ -88,11 +98,14 @@ func cast(id: int, level: int) -> bool:
 				flash("marker", targets[i], 75.0 * game.holy_range(), BLUE, delay)
 				schedule("water", delay, targets[i], rank)
 		5:
+			var charges := 1
+			if awake:
+				charges = 3
 			for i in range(3 + rank * 2):
 				var t := float(i) / (2 + rank * 2)
 				var point: Vector2 = game.trail_position(t) + forward.orthogonal() * randf_range(-44.0, 44.0)
 				if not game.field.blocked(point):
-					add_zone("caltrop", point, 19.0, 6.0, rank, 3 if awake else 1)
+					add_zone("caltrop", point, 19.0, 6.0, rank, charges)
 		6:
 			var width := 23.0 * (1.0 + rank * 0.25)
 			var directions := [Vector2.LEFT, Vector2.RIGHT]
@@ -136,7 +149,9 @@ func cast(id: int, level: int) -> bool:
 
 
 func aura_radius() -> float:
-	return 95.0 * (1.0 + 0.2 * (levels[7] - 1)) if levels.has(7) else 0.0
+	if not levels.has(7):
+		return 0.0
+	return 95.0 * (1.0 + 0.2 * (levels[7] - 1))
 
 
 func schedule(kind: String, delay: float, pos: Vector2, rank: int = 0) -> void:
@@ -154,7 +169,10 @@ func resolve(event: Dictionary) -> void:
 			volley(rank)
 		"fire":
 			var reach := 90.0 * (1.0 + rank * 0.2)
-			flash("ring", p, reach, BLUE if rank == 4 else FIRE, 0.45)
+			var tint := FIRE
+			if rank == 4:
+				tint = BLUE
+			flash("ring", p, reach, tint, 0.45)
 			game.hit_area(p, reach, 20.0, "fire")
 			add_zone("fire", p, reach, 3.5 + rank * 0.8, rank)
 			for feature: Dictionary in game.field.features:
@@ -191,7 +209,10 @@ func volley(rank: int) -> void:
 	var count := 1 + rank + int(game.hero == 2)
 	for i in count:
 		var angle := (i - (count - 1) * 0.5) * 0.14
-		var velocity := aim.rotated(angle) * (910.0 if game.hero == 2 else 700.0)
+		var speed := 700.0
+		if game.hero == 2:
+			speed = 910.0
+		var velocity := aim.rotated(angle) * speed
 		add_bolt(pos, velocity, 450.0, 24.0 * (1.0 + rank * 0.15), 2 + rank, "steel", rank == 4)
 
 
@@ -241,7 +262,9 @@ func friendly_bolt(bolt: Dictionary, from: Vector2, to: Vector2) -> void:
 	for e: Dictionary in game.enemies:
 		if not bolt.hit.has(e.id) and e.hp > 0.0 and segment_distance(e.pos, from, to) <= bolt.width + e.radius:
 			hits.append(e)
-	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.pos.distance_squared_to(from) < b.pos.distance_squared_to(from))
+	var nearer_to_origin := func(a: Dictionary, b: Dictionary) -> bool:
+		return a.pos.distance_squared_to(from) < b.pos.distance_squared_to(from)
+	hits.sort_custom(nearer_to_origin)
 	for e in hits:
 		bolt.hit[e.id] = true
 		bolt.pierce -= 1
@@ -268,10 +291,18 @@ func update_axes(delta: float) -> void:
 	var rank: int = levels[3] - 1
 	orbit_angle += delta * 2.5 * (1.0 + rank * 0.25)
 	var count := mini(5, 2 + rank)
-	for ring in (2 if rank == 4 else 1):
+	var rings := 1
+	if rank == 4:
+		rings = 2
+	for ring in rings:
+		var rotation_scale := 1.0
+		var radius := 100.0
+		if ring == 1:
+			rotation_scale = -0.82
+			radius = 147.0
 		for i in count:
-			var angle := orbit_angle * (1.0 if ring == 0 else -0.82) + TAU * i / count
-			var pos: Vector2 = game.player + Vector2.from_angle(angle) * (100.0 if ring == 0 else 147.0)
+			var angle := orbit_angle * rotation_scale + TAU * i / count
+			var pos: Vector2 = game.player + Vector2.from_angle(angle) * radius
 			axes.append(pos)
 			for e: Dictionary in game.enemies:
 				if e.hp > 0.0 and e.axe_until <= game.elapsed and pos.distance_to(e.pos) <= 16.0 + e.radius and game.field.clear_line(game.player, e.pos):

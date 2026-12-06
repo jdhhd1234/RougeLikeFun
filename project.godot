@@ -15,6 +15,7 @@ run/main_scene="res://main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Ashen Crusade Survivors"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/show_image=false
 
 [display]
 
@@ -52,3 +53,7 @@ move_down={
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[gui]
+
+theme/custom_font="res://assets/fonts/NotoSansKR.ttf"

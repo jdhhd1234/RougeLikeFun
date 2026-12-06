@@ -54,10 +54,11 @@ func _ready() -> void:
 
 
 func _draw() -> void:
-	if screen == "battle" or not menu_field:
+	if screen == "battle":
 		return
 	draw_rect(Rect2(Vector2.ZERO, Arena.VIEW), INK)
-	draw_texture_rect(menu_field.floor_texture, Rect2(0, -140, 1152, 840), false, Color("#595360"))
+	if menu_field:
+		draw_texture_rect(menu_field.chunks[Vector2i.ZERO].floor, Rect2(0, -140, 1152, 840), false, Color("#595360"))
 	for i in 16:
 		draw_rect(Rect2(i * 72, 0, 72, 720), Color(0.061, 0.043, 0.075, 0.91 - i * 0.008))
 	draw_line(Vector2(44, 89), Vector2(1108, 89), Color("#6e5248"), 1.0)
@@ -169,8 +170,8 @@ func texture(parent: Node, image: Texture2D, size: Vector2) -> TextureRect:
 func show_shell(page: String) -> void:
 	screen = page
 	clear_ui()
-	if not menu_field or menu_field.stage != stage:
-		menu_field = Battlefield.new(stage)
+	if ClassDB.class_exists(Battlefield.WORLD) and (not menu_field or menu_field.stage != stage):
+		menu_field = Battlefield.new(stage, 163)
 	queue_redraw()
 	place(label(ui, "ASHEN CRUSADE   /   SURVIVORS", 16, GOLD), Vector2(46, 35))
 	place(label(ui, "보유 금화  %s" % wallet, 17, GOLD, true), Vector2(893, 32), Vector2(210, 33))
@@ -189,7 +190,10 @@ func show_menu() -> void:
 	place(heroes, Vector2(46, 250))
 	for i in Catalog.HEROES.size():
 		var data: Array = Catalog.HEROES[i]
-		var card := button(heroes, "", func() -> void: hero = i; show_menu(), Vector2(345, 156))
+		var select_hero := func() -> void:
+			hero = i
+			show_menu()
+		var card := button(heroes, "", select_hero, Vector2(345, 156))
 		highlight(card, i == hero)
 		place(texture(card, Catalog.sprite("characters", data[3]), Vector2(86, 86)), Vector2(12, 33))
 		var text_col := column(card, 5)
@@ -205,17 +209,26 @@ func show_menu() -> void:
 	place(stages, Vector2(46, 462))
 	for i in Catalog.STAGES.size():
 		var data: Array = Catalog.STAGES[i]
-		var card := button(stages, "", func() -> void: stage = i; show_menu(), Vector2(523, 98))
+		var select_stage := func() -> void:
+			stage = i
+			show_menu()
+		var card := button(stages, "", select_stage, Vector2(523, 98))
 		highlight(card, i == stage)
 		var tile := AtlasTexture.new()
 		tile.atlas = Catalog.sprite("maps", data[3])
-		tile.region = Catalog.tile(5 if i == 0 else 6, 4)
+		var tile_index := 6
+		if i == 0:
+			tile_index = 5
+		tile.region = Catalog.tile(tile_index, 4)
 		place(texture(card, tile, Vector2(64, 64)), Vector2(17, 16))
 		var text_col := column(card, 3)
 		text_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		place(text_col, Vector2(94, 13))
 		label(text_col, data[0], 22)
-		label(text_col, "%s  ·  %s%s" % [data[1], data[2], "  ·  정화 완료" if victories[i] else ""], 15, MUTED)
+		var description := "%s  ·  %s" % [data[1], data[2]]
+		if victories[i]:
+			description += "  ·  정화 완료"
+		label(text_col, description, 15, MUTED)
 	var sanctuary := button(ui, "성소", show_sanctuary, Vector2(175, 54))
 	place(sanctuary, Vector2(46, 589))
 	var start := button(ui, "출정  ↗", begin_run, Vector2(236, 54))
@@ -240,8 +253,12 @@ func show_sanctuary() -> void:
 		var body := column(card, 4)
 		label(body, Catalog.UPGRADES[i][0] + "  %d / 5" % upgrades[i], 22, GOLD)
 		label(body, Catalog.UPGRADES[i][1], 15, MUTED)
-		var buy := button(body, "%d 금화로 강화" % upgrade_cost(i) if upgrades[i] < 5 else "최대 레벨", purchase.bind(i), Vector2(160, 39))
-		buy.disabled = upgrades[i] >= 5 or wallet < upgrade_cost(i)
+		var cost := upgrade_cost(i)
+		var buy_text := "최대 레벨"
+		if upgrades[i] < 5:
+			buy_text = "%d 금화로 강화" % cost
+		var buy := button(body, buy_text, purchase.bind(i), Vector2(160, 39))
+		buy.disabled = upgrades[i] >= 5 or wallet < cost
 	place(button(ui, "출정 준비로 돌아가기", show_menu, Vector2(212, 49)), Vector2(46, 589))
 
 
@@ -280,6 +297,10 @@ func write_save() -> void:
 
 
 func begin_run() -> void:
+	if not ClassDB.class_exists(Battlefield.WORLD):
+		var group := overlay("원정을 시작할 수 없습니다", "월드 생성 모듈을 불러오지 못했습니다.", Rect2(326, 236, 500, 240))
+		button(group, "닫기", dismiss_overlay)
+		return
 	if is_instance_valid(arena):
 		remove_child(arena)
 		arena.queue_free()
@@ -345,7 +366,9 @@ func _process(_delta: float) -> void:
 	health_bar.value = arena.hp / arena.max_hp
 	hp_label.text = "%d / %d HP    ·    레벨 %d" % [ceili(arena.hp), arena.max_hp, arena.level]
 	xp_bar.value = float(arena.xp) / arena.xp_goal()
-	notice_label.text = arena.notice if arena.elapsed < arena.notice_until else ""
+	notice_label.text = ""
+	if arena.elapsed < arena.notice_until:
+		notice_label.text = arena.notice
 	boss_panel.visible = not arena.boss.is_empty() and not arena.ended
 	if boss_panel.visible:
 		boss_bar.value = arena.boss.hp / arena.boss.max_hp
@@ -369,12 +392,19 @@ func refresh_skill_strip() -> void:
 	for id in arena.arsenal.levels:
 		var rank: int = arena.arsenal.levels[id]
 		var card := PanelContainer.new()
-		card.tooltip_text = Catalog.SKILLS[id][0] if rank < 5 else Catalog.SKILLS[id][2]
-		card.add_theme_stylebox_override("panel", box(INK, GOLD if rank == 5 else EDGE, 4))
+		card.tooltip_text = Catalog.SKILLS[id][0]
+		if rank >= 5:
+			card.tooltip_text = Catalog.SKILLS[id][2]
+		var border := EDGE
+		var rank_text := "Lv.%d" % rank
+		if rank == 5:
+			border = GOLD
+			rank_text = "각성"
+		card.add_theme_stylebox_override("panel", box(INK, border, 4))
 		skill_strip.add_child(card)
 		var group := column(card, 0)
 		texture(group, Catalog.icon(id), Vector2(32, 27))
-		label(group, "각성" if rank == 5 else "Lv.%d" % rank, 12, GOLD, true)
+		label(group, rank_text, 12, GOLD, true)
 
 
 func overlay(title: String, subtitle: String, bounds: Rect2) -> VBoxContainer:
@@ -415,9 +445,20 @@ func show_reward(ids: Array) -> void:
 		if id >= 0:
 			var rank: int = arena.arsenal.levels.get(id, 0) + 1
 			texture(text_col, Catalog.icon(id), Vector2(48, 48))
-			label(text_col, "%d   /   %s" % [index + 1, "각성" if rank == 5 else ("새 스킬" if rank == 1 else "레벨 %d" % rank)], 14, GOLD, true)
-			label(text_col, Catalog.SKILLS[id][2 if rank == 5 else 0], 18, TEXT, true)
-			var detail: String = Catalog.SKILLS[id][3 if rank == 5 else 1] if rank in [1, 5] else Catalog.GROWTH[id]
+			var rank_text := "레벨 %d" % rank
+			var skill_name: String = Catalog.SKILLS[id][0]
+			var detail: String
+			if rank == 5:
+				rank_text = "각성"
+				skill_name = Catalog.SKILLS[id][2]
+				detail = Catalog.SKILLS[id][3]
+			elif rank == 1:
+				rank_text = "새 스킬"
+				detail = Catalog.SKILLS[id][1]
+			else:
+				detail = Catalog.GROWTH[id]
+			label(text_col, "%d   /   %s" % [index + 1, rank_text], 14, GOLD, true)
+			label(text_col, skill_name, 18, TEXT, true)
 			label(text_col, detail, 15, MUTED, true).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		else:
 			label(text_col, "%d   /   전리품" % (index + 1), 15, GOLD, true)
@@ -444,7 +485,10 @@ func toggle_pause() -> void:
 	arena.paused = true
 	var group := overlay("일시정지", "이동  WASD / 방향키   ·   공격은 자동으로 발동", Rect2(350, 190, 452, 297))
 	button(group, "계속하기", toggle_pause)
-	button(group, "원정 종료 및 금화 정산", func() -> void: dismiss_overlay(); arena.end_run(false))
+	var finish_run := func() -> void:
+		dismiss_overlay()
+		arena.end_run(false)
+	button(group, "원정 종료 및 금화 정산", finish_run)
 	button(group, "출정 준비로 돌아가기", return_to_menu)
 
 
@@ -455,13 +499,19 @@ func show_result(won: bool) -> void:
 		victories[stage] = true
 	write_save()
 	var seconds := floori(arena.elapsed)
-	var group := overlay("전장 정화 완료" if won else "원정 종료", Catalog.STAGES[stage][0], Rect2(323, 159, 506, 396))
+	var title := "원정 종료"
+	if won:
+		title = "전장 정화 완료"
+	var group := overlay(title, Catalog.STAGES[stage][0], Rect2(323, 159, 506, 396))
 	label(group, "%02d:%02d 생존   ·   %d 처치   ·   레벨 %d" % [floori(seconds / 60.0), seconds % 60, arena.kills, arena.level], 18, TEXT, true)
 	label(group, "획득 금화  +%d   /   보유 금화  %d" % [arena.gold, wallet], 17, GOLD, true)
 	if save_failed:
 		label(group, "이번 실행에만 금화가 유지됩니다.", 14, RED, true)
 	button(group, "다시 출정", begin_run)
-	button(group, "성소로 이동", func() -> void: leave_arena(); show_sanctuary())
+	var go_to_sanctuary := func() -> void:
+		leave_arena()
+		show_sanctuary()
+	button(group, "성소로 이동", go_to_sanctuary)
 	button(group, "출정 준비", return_to_menu)
 
 

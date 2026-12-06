@@ -20,7 +20,12 @@ func setup(arena) -> void:
 func _draw() -> void:
 	var visible: Rect2 = game.view_rect().grow(90.0)
 	draw_set_transform(-game.view_origin.round())
-	draw_texture_rect(game.field.floor_texture, Battlefield.BOUNDS, false, Color("#86858e") if game.stage == 0 else Color("#a8a0a8"))
+	var floor_tint := Color("#a8a0a8")
+	if game.stage == 0:
+		floor_tint = Color("#86858e")
+	for chunk: Dictionary in game.field.chunks.values():
+		if visible.intersects(chunk.bounds):
+			draw_texture_rect(chunk.floor, chunk.bounds, false, floor_tint)
 	var outer := Vector2.ONE * Battlefield.CELL
 	for cell: Vector2i in game.field.blocks:
 		var pos := Vector2(cell) * Battlefield.CELL
@@ -51,7 +56,9 @@ func _draw() -> void:
 	for e: Dictionary in game.enemies:
 		if visible.has_point(e.pos) and e.hp > 0.0:
 			actors.append(e)
-	actors.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.pos.y < b.pos.y)
+	var compare_y := func(a: Dictionary, b: Dictionary) -> bool:
+		return a.pos.y < b.pos.y
+	actors.sort_custom(compare_y)
 	for actor in actors:
 		draw_actor(actor)
 	for axe: Vector2 in game.arsenal.axes:
@@ -80,7 +87,10 @@ func draw_field_prop(pos: Vector2, tile: int) -> void:
 		return
 	draw_rect(Rect2(pos + Vector2(5, 7), Vector2(35, 30)), Color("#35232a"))
 	for i in 4:
-		draw_rect(Rect2(pos + Vector2(7, 8 + i * 7), Vector2(31, 5)), Color("#765044") if i % 2 == 0 else Color("#5a3d38"))
+		var plank_color := Color("#5a3d38")
+		if i % 2 == 0:
+			plank_color = Color("#765044")
+		draw_rect(Rect2(pos + Vector2(7, 8 + i * 7), Vector2(31, 5)), plank_color)
 	draw_line(pos + Vector2(35, 16), pos + Vector2(49, 4), Color("#9a6d52"), 3.0)
 	for offset in [Vector2(10, 37), Vector2(35, 34)]:
 		draw_circle(pos + offset, 8, Color("#271d24"))
@@ -92,7 +102,9 @@ func draw_feature(f: Dictionary) -> void:
 	var index := 0
 	match f.kind:
 		"oil":
-			index = 4 if f.until > game.elapsed else 3
+			index = 3
+			if f.until > game.elapsed:
+				index = 4
 		"brazier":
 			if f.hp <= 0.0:
 				if f.until > game.elapsed:
@@ -103,7 +115,9 @@ func draw_feature(f: Dictionary) -> void:
 			glow(f.pos, 64.0 + sin(game.elapsed * 7.0 + f.pos.x) * 6.0, Arsenal.FIRE, 0.27)
 		"spikes":
 			var cycle := fmod(game.elapsed, 10.0)
-			index = 5 if game.spike_cycle > 0 and cycle < 0.54 else 4
+			index = 4
+			if game.spike_cycle > 0 and cycle < 0.54:
+				index = 5
 			if cycle >= 8.5:
 				glow(f.pos, 38.0, Arsenal.BLOOD, 0.27 + 0.17 * sin(game.elapsed * 16.0))
 		"shrine":
@@ -123,7 +137,9 @@ func glow(pos: Vector2, radius: float, color: Color, opacity: float) -> void:
 func draw_zone(z: Dictionary) -> void:
 	match z.kind:
 		"fire", "oil":
-			var tint := Arsenal.BLUE if z.rank == 4 else Arsenal.FIRE
+			var tint := Arsenal.FIRE
+			if z.rank == 4:
+				tint = Arsenal.BLUE
 			glow(z.pos, z.radius, tint, 0.38)
 			for i in 8:
 				var angle: float = i * 2.399 + z.pos.x
@@ -151,7 +167,9 @@ func draw_loot(item: Dictionary) -> void:
 		"relic":
 			draw_texture_rect_region(game.field.atlas, Rect2(p - Vector2.ONE * 16.0, Vector2.ONE * 32.0), Catalog.tile(7, 4))
 		_:
-			var color := Arsenal.POISON if item.kind == "herb" else Arsenal.BLOOD
+			var color := Arsenal.BLOOD
+			if item.kind == "herb":
+				color = Arsenal.POISON
 			draw_rect(Rect2(p - Vector2.ONE * 5.0, Vector2.ONE * 10.0), color)
 			draw_line(p - Vector2(0, 4), p + Vector2(0, 4), Color.WHITE, 2.0)
 			draw_line(p - Vector2(4, 0), p + Vector2(4, 0), Color.WHITE, 2.0)
@@ -162,7 +180,10 @@ func draw_warning(warning: Dictionary) -> void:
 	var color := Color("#ff7066")
 	var pos: Vector2 = warning.pos
 	if warning.kind in ["charge", "hook"]:
-		var end: Vector2 = pos + warning.dir * (278.0 if warning.kind == "charge" else 540.0)
+		var distance := 540.0
+		if warning.kind == "charge":
+			distance = 278.0
+		var end: Vector2 = pos + warning.dir * distance
 		draw_line(pos, end, Color(color, 0.28), warning.radius, true)
 		draw_line(pos, pos.lerp(end, strength), color, 2.0, true)
 	else:
@@ -179,20 +200,27 @@ func draw_actor(e: Dictionary) -> void:
 	var texture := hero_texture
 	var size := 24
 	var width := 65.0
-	var frame := floori(game.elapsed * (7.0 if game.moving else 2.8)) % 2
+	var animation_speed := 2.8
+	if game.moving:
+		animation_speed = 7.0
+	var frame := floori(game.elapsed * animation_speed) % 2
 	var direction: Vector2 = game.facing
 	var tint := Color.WHITE
 	if not is_player:
-		texture = enemies_textures[(kind - 6) if boss else floori(kind / 4.0)]
-		size = 32 if boss else 24
-		width = 125.0 if boss else 42.0 + e.radius * 1.27
+		if boss:
+			texture = enemies_textures[kind - 6]
+			size = 32
+			width = 125.0
+		else:
+			texture = enemies_textures[floori(kind / 4.0)]
+			width = 42.0 + e.radius * 1.27
 		frame = floori(game.elapsed * 4.0 + e.id * 0.37) % 2
 		direction = e.heading
 		tint = Catalog.ENEMIES[kind][6]
 		if e.flash > game.elapsed:
 			tint = Color("#ffe2c3")
-	elif game.elapsed < game.invulnerable_until:
-		tint = Color("#ffb4a5") if floori(game.elapsed * 20.0) % 2 == 0 else Color.WHITE
+	elif game.elapsed < game.invulnerable_until and floori(game.elapsed * 20.0) % 2 == 0:
+		tint = Color("#ffb4a5")
 	if is_player:
 		glow(pos, 54.0, Arsenal.GOLD, 0.21)
 		draw_arc(pos, 21.0, 0.0, TAU, 24, Color("#e7c080a7"), 1.2, true)
@@ -205,7 +233,10 @@ func draw_actor(e: Dictionary) -> void:
 			draw_arc(pos, 20.0, direction.angle() - 0.9, direction.angle() + 0.9, 12, Arsenal.BLUE, 2.0, true)
 	draw_set_transform(pos - game.view_origin.round() + Vector2(0, 6), 0.0, Vector2(width * 0.38, width * 0.13))
 	draw_circle(Vector2.ZERO, 1.0, Color("#0b0813a0"), true, -1.0, true)
-	draw_set_transform(pos - game.view_origin.round(), 0.0, Vector2(-1.0 if direction.x < -0.1 else 1.0, 1.0))
+	var scale_x := 1.0
+	if direction.x < -0.1:
+		scale_x = -1.0
+	draw_set_transform(pos - game.view_origin.round(), 0.0, Vector2(scale_x, 1.0))
 	if kind == 1:
 		draw_hound(frame, e.flash > game.elapsed)
 	else:
@@ -222,7 +253,9 @@ func draw_actor(e: Dictionary) -> void:
 
 
 func draw_hound(frame: int, flashed: bool) -> void:
-	var fur := Color("#d49e89") if flashed else Color("#6a423d")
+	var fur := Color("#6a423d")
+	if flashed:
+		fur = Color("#d49e89")
 	draw_rect(Rect2(-16, -15, 27, 12), Color("#231b23"))
 	draw_rect(Rect2(-14, -13, 23, 8), fur)
 	draw_rect(Rect2(7, -19, 11, 12), fur)
@@ -237,7 +270,9 @@ func draw_hound(frame: int, flashed: bool) -> void:
 func draw_enemy_gear(kind: int) -> void:
 	match kind:
 		2, 5:
-			var metal := Color("#818395") if kind == 2 else Color("#b8b0a9")
+			var metal := Color("#b8b0a9")
+			if kind == 2:
+				metal = Color("#818395")
 			draw_rect(Rect2(-10, -42, 19, 13), metal)
 			draw_rect(Rect2(-7, -35, 13, 3), Color("#28242e"))
 			draw_rect(Rect2(7, -25, 12, 17), Color("#4e5365"))
@@ -259,8 +294,12 @@ func draw_bolt(bolt: Dictionary) -> void:
 		draw_texture_rect_region(Catalog.ATLAS, Rect2(-bolt.width, -bolt.width, bolt.width * 2.0, bolt.width * 2.0), Catalog.tile(8, 5), Color("#fbdba7d9"))
 		draw_set_transform(-game.view_origin.round())
 	else:
-		var color := Arsenal.GOLD if bolt.kind in ["steel", "shard"] else Color("#dfc2ae")
-		var distance := 31.0 if bolt.kind == "hook" else 17.0
+		var color := Color("#dfc2ae")
+		if bolt.kind in ["steel", "shard"]:
+			color = Arsenal.GOLD
+		var distance := 17.0
+		if bolt.kind == "hook":
+			distance = 31.0
 		draw_line(pos - dir * distance, pos, Color(color, 0.8), 3.0, true)
 		draw_circle(pos, 2.4, color)
 
@@ -303,9 +342,14 @@ func draw_effect(fx: Dictionary) -> void:
 
 func draw_weather() -> void:
 	var view: Vector2 = game.VIEW
-	var light := Color("#7594b1") if game.stage == 0 else Color("#bc8c64")
-	for i in (70 if game.stage == 0 else 30):
-		var speed := 310.0 if game.stage == 0 else 16.0
+	var light := Color("#bc8c64")
+	var particles := 30
+	var speed := 16.0
+	if game.stage == 0:
+		light = Color("#7594b1")
+		particles = 70
+		speed = 310.0
+	for i in particles:
 		var x := fposmod(i * 167.3 + game.elapsed * speed * 0.16, view.x)
 		var y := fposmod(i * 133.1 + game.elapsed * speed, view.y)
 		if game.stage == 0:
